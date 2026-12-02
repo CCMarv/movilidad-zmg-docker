@@ -1,0 +1,35 @@
+name: movilidad-zmg
+
+services:
+  # Corre una vez: CSV -> bronze -> silver -> gold, y termina.
+  pipeline:
+    build: .
+    image: movilidad-zmg
+    command: python -m src.pipeline
+    volumes:
+      - datos_zmg:/data
+
+  # Sirve la API y el dashboard. Espera a que el pipeline termine bien.
+  web:
+    image: movilidad-zmg
+    pull_policy: never
+    depends_on:
+      pipeline:
+        condition: service_completed_successfully
+    environment:
+      # Segundos entre consultas automáticas del dashboard.
+      REFRESCO_SEG: 30
+    ports:
+      - "8000:8000"
+    volumes:
+      - datos_zmg:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+
+volumes:
+  datos_zmg:

@@ -1,0 +1,7 @@
+.git
+.DS_Store
+**/__pycache__
+datos
+docs
+README.md
+SHA256SUMS.txt

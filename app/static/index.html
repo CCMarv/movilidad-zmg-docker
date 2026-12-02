@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dashboard Movilidad ZMG</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="/static/styles.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+</head>
+<body>
+
+<!-- Esta página no contiene datos: todo elemento con id se llena desde /api (ver dashboard.js). -->
+
+<div class="app-header">
+  <div>
+    <div class="app-title">Movilidad ZMG · Seguimiento de incidentes</div>
+    <div class="app-sub" id="subtitulo">Cargando datos…</div>
+  </div>
+  <nav class="tabs">
+    <button class="tab" data-page="1">Seguimiento</button>
+    <button class="tab" data-page="2">Recomendaciones</button>
+    <button class="tab" data-page="3">Registrar incidente</button>
+  </nav>
+</div>
+
+<div id="estado"></div>
+
+<!-- ══ SEGUIMIENTO ══ -->
+<div id="page1" class="page">
+  <div class="barra-estado">
+    <span id="periodo"></span>
+    <span id="actualizacion"></span>
+  </div>
+  <div class="page-banner">
+    <div class="banner-title">¿Dónde, qué y cuándo está fallando?</div>
+    <div class="banner-insight" id="titular"></div>
+  </div>
+  <div class="kpi-row" id="kpis"></div>
+
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-header">Mapa de incidentes <span class="chart-note">área ∝ retraso · tono ∝ severidad</span></div>
+      <div class="card-body" style="padding:10px">
+        <div class="mapa" id="mapaIncidentes"></div>
+        <div class="map-legend" id="leyendaMapa"></div>
+        <p class="lectura" id="lecMapa"></p>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header">Retraso promedio por municipio <span class="chart-note">minutos · línea fina: margen de error</span></div>
+      <div class="card-body">
+        <div class="lienzo lienzo-alto"><canvas id="chartZona"></canvas></div>
+        <p class="lectura" id="lecZona"></p>
+      </div>
+    </div>
+  </div>
+
+  <div class="card bloque">
+    <div class="card-header">Tipo de incidente <span class="chart-note">mismo orden en ambos paneles</span></div>
+    <div class="card-body">
+      <div class="paneles">
+        <div><div class="panel-titulo">Retraso promedio por reporte (min)</div><div class="lienzo"><canvas id="chartTipoRetraso"></canvas></div></div>
+        <div><div class="panel-titulo">Número de reportes</div><div class="lienzo"><canvas id="chartTipoVolumen"></canvas></div></div>
+      </div>
+      <p class="lectura" id="lecTipo"></p>
+      <div class="panel-titulo subtabla">Grupos de incidente</div>
+      <div class="tabla-wrap"><table class="styled" id="grupoTable"></table></div>
+      <p class="lectura" id="lecGrupo"></p>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-header">Reportes por hora <span class="chart-note" id="notaHora"></span></div>
+      <div class="card-body">
+        <div class="lienzo"><canvas id="chartHora"></canvas></div>
+        <p class="lectura" id="lecHora"></p>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header">Hora contra retraso, por severidad <span class="chart-note">un punto por reporte · línea: mediana</span></div>
+      <div class="card-body">
+        <div class="lienzo"><canvas id="chartDispersion"></canvas></div>
+        <p class="lectura" id="lecDispersion"></p>
+      </div>
+    </div>
+  </div>
+
+  <div class="card bloque">
+    <div class="card-header">Reportes por municipio y hora <span class="chart-note">tono ∝ frecuencia · recuadro: máximo</span></div>
+    <div class="card-body">
+      <div class="heatmap-wrap"><table class="heatmap" id="heatmapTable"></table></div>
+      <p class="lectura" id="lecHeatmap"></p>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-header">Composición por severidad <span class="chart-note">% de los reportes de cada municipio</span></div>
+      <div class="card-body">
+        <div class="lienzo"><canvas id="chartSeveridad"></canvas></div>
+        <p class="lectura" id="lecSeveridad"></p>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header">Clima, fallas de infraestructura y retraso <span class="chart-note" id="notaFalla"></span></div>
+      <div class="card-body">
+        <div class="tabla-wrap"><table class="styled" id="climaTable"></table></div>
+        <p class="lectura" id="lecClima"></p>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">Calidad de los datos <span class="chart-note" id="resumenCalidad"></span></div>
+    <div class="card-body">
+      <div class="tabla-wrap"><table class="styled" id="calidadTable"></table></div>
+      <p class="lectura" id="lecCalidad"></p>
+    </div>
+  </div>
+
+  <p class="foot-note fuente"></p>
+</div>
+
+<!-- ══ RECOMENDACIONES ══ -->
+<div id="page2" class="page">
+  <div class="page-banner">
+    <div class="banner-title">¿Dónde intervenir primero?</div>
+    <div class="banner-insight" id="insight"></div>
+  </div>
+
+  <div class="section-label" id="formulaIc"></div>
+  <div class="card">
+    <div class="card-header">Ranking por Índice de Criticidad</div>
+    <div class="card-body">
+      <div class="tabla-wrap"><table class="styled" id="icTable"></table></div>
+      <div class="callout callout-blue"><span class="tag tag-lectura">Lectura</span><br><span id="lecturaIc"></span></div>
+      <div class="callout callout-red"><span class="tag tag-alerta">Bandera: zona crítica</span><br><span id="lecturaBandera"></span></div>
+    </div>
+  </div>
+
+  <div class="section-label">Criticidad en el territorio</div>
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-header">Mapa de criticidad <span class="chart-note">tono ∝ índice · cuadros: cruces críticos</span></div>
+      <div class="card-body" style="padding:10px">
+        <div class="mapa mapa-alto" id="mapaIc"></div>
+        <div class="map-legend" id="leyendaIc"></div>
+        <p class="lectura" id="lecMapaIc"></p>
+      </div>
+    </div>
+    <div class="zonas-grid" id="tarjetasZona"></div>
+  </div>
+
+  <div class="section-label">Vigilancia semanal del retraso</div>
+  <div class="card">
+    <div class="card-header">Retraso promedio por semana <span class="chart-note" id="notaTendencia"></span></div>
+    <div class="card-body">
+      <div class="tendencia" id="tendencia"></div>
+      <p class="lectura" id="lecTendencia"></p>
+    </div>
+  </div>
+
+  <div class="section-label">Cruces críticos de semáforo</div>
+  <div class="card bloque">
+    <div class="card-header">Cruces prioritarios para mantenimiento semafórico <span class="chart-note" id="filtroNodos"></span></div>
+    <div class="card-body">
+      <div class="tabla-wrap"><table class="styled" id="nodosTable"></table></div>
+      <div class="callout callout-red"><span class="tag tag-alerta">Hallazgo central</span><br><span id="lecturaNodos"></span></div>
+    </div>
+  </div>
+
+  <div class="section-label">Propuesta de intervención</div>
+  <div class="card">
+    <div class="card-body"><ul class="proposal-list" id="acciones"></ul></div>
+  </div>
+
+  <p class="foot-note" id="notaIc"></p>
+  <p class="foot-note fuente"></p>
+</div>
+
+<!-- ══ REGISTRO ══ -->
+<div id="page3" class="page">
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-header">Datos del incidente <span class="chart-note">al guardar se recalculan los indicadores</span></div>
+      <div class="card-body">
+        <form id="formulario">
+          <div class="form-grid">
+            <label>Fecha <input type="date" name="fecha" required></label>
+            <label>Hora <input type="time" name="hora" required></label>
+            <label>Municipio <select name="zona" required></select></label>
+            <label>Cruce o vialidad <input type="text" name="cruce" list="listaCruces" minlength="3" required><datalist id="listaCruces"></datalist></label>
+            <label>Tipo de incidente <select name="tipo_incidente" required></select></label>
+            <label>Severidad <select name="severidad" required></select></label>
+            <label>Retraso (min) <input type="number" name="retraso_min" required></label>
+            <label>Latitud <input type="number" name="latitud" step="0.000001" required></label>
+            <label>Longitud <input type="number" name="longitud" step="0.000001" required></label>
+            <label>Clima <select name="clima" required></select></label>
+            <label>Estado <select name="estado" required></select></label>
+            <label>Fuente <select name="fuente" required></select></label>
+          </div>
+          <button type="submit" class="boton">Guardar incidente</button>
+          <div id="mensajeForm" class="callout"></div>
+        </form>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header">Ubicación <span class="chart-note">haz clic en el mapa para llenar latitud y longitud</span></div>
+      <div class="card-body" style="padding:10px"><div class="mapa" id="mapaRegistro"></div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">Últimos registros</div>
+    <div class="card-body"><div class="tabla-wrap"><table class="styled" id="recientesTable"></table></div></div>
+  </div>
+</div>
+
+<script src="/static/dashboard.js"></script>
+</body>
+</html>
