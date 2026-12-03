@@ -1,7 +1,7 @@
 ---
 title: "Movilidad ZMG: seguimiento de incidentes viales"
 subtitle: "Proyecto final — Aplicación web con base de datos en Docker"
-author: "Miguel Antonio Ruiz Vidaurri (Marv)"
+author: "Miguel Antonio Ruiz Vidaurri"
 date: "Diciembre de 2026"
 ---
 
@@ -128,11 +128,17 @@ El usuario llena el formulario, indica el cruce y puede elegir la ubicación con
 
 # 7. Reflexión sobre la actividad
 
-> **[ESPACIO RESERVADO: Reflexión personal sobre el proceso, las dificultades encontradas y lo aprendido.]**
+El proceso ayuda mucho a tener un flujo estructurado y a definir claramente cada elemento para poder trabajarlo de forma independiente. En este proyecto, la generación de datos, la limpieza, los agregados, la API y la interfaz quedaron en piezas separadas, que se comunican mediante tablas y respuestas JSON. En alcances más grandes, esto haría enteramente posible dividir las tareas para que varias personas trabajen simultáneamente.
+
+La implementación de una base de datos y de contenedores además mejora las capacidades del proyecto y lo vuelve portable, con una base para crecer. El dashboard dejó de tener los datos escritos dentro del HTML: ahora se registran incidentes, los indicadores se recalculan y todo se levanta con un solo comando. Las transacciones evitan que dos capturas simultáneas se estorben, y el volumen conserva la información aunque los contenedores se reemplacen. Para crecer a muchos capturistas simultáneos habría que cambiar SQLite, que admite una sola escritura a la vez.
+
+El proceso también mostró que lograr que la aplicación funcione no basta. Al cambiar los datos, varias lecturas de la página seguían apoyadas en supuestos anteriores; revisarlas obligó a definir cada regla en un solo lugar, a declarar los límites de cada cifra y a respaldar el comportamiento con pruebas automáticas.
 
 # 8. Reflexión sobre el curso y retroalimentación de la materia
 
-> **[ESPACIO RESERVADO: Reflexión personal sobre el curso y retroalimentación a la materia.]**
+El curso presenta muchos temas que aparentemente están desconectados, pero tienen en común que permiten un mejor aprovechamiento de los recursos y una mayor agencia sobre los elementos con los que el software debe operar. En este proyecto se pudieron ver juntos: los contenedores fijan el entorno de ejecución, el pipeline ordena el recorrido del dato, la concurrencia y las transacciones protegen la base y la API la conecta con el navegador.
+
+Mi principal retroalimentación sería llevar una problemática sencilla durante todo el curso e ir desarrollando una solución que utilice todos los elementos. Cada tema agregaría una pieza a la misma aplicación, y así se podría visualizar con más facilidad cómo se integran los bloques presentados.
 
 # Limitaciones
 

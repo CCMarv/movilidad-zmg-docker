@@ -6,7 +6,7 @@ Cada sección tiene tres partes:
 
 - **Qué hace** la pieza y el fragmento de código que la resume, con enlace al archivo y la línea.
 - Un recuadro **Tema del curso** que nombra el concepto, dónde aparece y por qué se eligió.
-- **Preguntas de repaso** para comprobar que se entendió.
+- **Decisiones y casos límite**: por qué está hecho así y qué pasaría de otra manera.
 
 Los enlaces apuntan a la línea donde empieza cada fragmento. Si el código cambia, el nombre de la función sigue siendo la referencia buena.
 
@@ -77,7 +77,7 @@ COPY data/ ./data/
 
 - `python:3.12-slim` es una imagen base pequeña con Python ya instalado.
 - `ENV` fija variables para todos los contenedores: `PYTHONUNBUFFERED` hace que los `print` aparezcan de inmediato en `docker compose logs`, y `DB_PATH` indica dónde vive la base ([src/db.py:11](../src/db.py#L11) la lee con `os.getenv`).
-- **Orden de capas:** `requirements.txt` se copia e instala antes que el código. Si solo cambias un `.py`, Docker reutiliza la capa de `pip install` (la más lenta) y la reconstrucción tarda segundos.
+- **Orden de capas:** `requirements.txt` se copia e instala antes que el código. Cuando una capa cambia, Docker rehace esa y todas las que le siguen. Si solo cambia `app/main.py`, se reconstruye desde `COPY app/` hacia abajo y se reutiliza la capa de `pip install` (la más lenta), así que tarda segundos. Si cambia `requirements.txt`, se rehace desde su `COPY`: se vuelven a instalar las dependencias y a copiar todo el código.
 - `--no-cache-dir` evita guardar la caché de pip dentro de la imagen.
 
 ```dockerfile
@@ -160,12 +160,13 @@ volumes:
 | `docker compose down -v` | Borra también el volumen: la base vuelve al CSV inicial |
 | `docker compose run --rm pipeline python -m unittest` | Contenedor temporal con otro comando; `--rm` lo elimina al terminar |
 
-> **Tema del curso: contenedores, imágenes y volúmenes.** La imagen es la receta inmutable; el contenedor, una ejecución desechable; el volumen, el estado que debe persistir. Separar estos tres es lo que permite reconstruir la aplicación sin perder los incidentes capturados. Compose describe todo en un archivo declarativo, así que cualquiera reproduce el entorno con un comando.
+La diferencia entre las dos formas de `down` está en dónde viven los datos. Los incidentes registrados no se guardan dentro de los contenedores, sino en el volumen: borrar los contenedores no los toca, y al siguiente `up` los nuevos montan el mismo `/data`. Con `-v` desaparece el volumen, y el pipeline parte de una base vacía que llena otra vez con el CSV.
 
-**Preguntas de repaso**
-1. ¿Qué capas se reconstruyen si solo cambias `app/main.py`? ¿Y si cambias `requirements.txt`?
-2. ¿Qué pasaría si `web` usara `depends_on` sin `condition` y el pipeline fallara?
-3. ¿Por qué un `down` conserva los incidentes registrados y un `down -v` no?
+**Decisiones y casos límite**
+
+- **`web` espera a que el pipeline termine, no solo a que arranque.** Un `depends_on` sin `condition` solo ordena el inicio: `web` arrancaría sin esperar el resultado, aunque el pipeline fallara. Con un volumen vacío no existirían las tablas, `/health` fallaría y el servicio quedaría *unhealthy*. Con un volumen de una ejecución anterior sería menos visible: serviría los datos viejos como si todo estuviera bien.
+
+> **Tema del curso: contenedores, imágenes y volúmenes.** La imagen es la receta inmutable; el contenedor, una ejecución desechable; el volumen, el estado que debe persistir. Separar estos tres es lo que permite reconstruir la aplicación sin perder los incidentes capturados. Compose describe todo en un archivo declarativo, así que cualquiera reproduce el entorno con un comando.
 
 ---
 
@@ -185,7 +186,19 @@ def generar(desde: dt.date = DESDE, hasta: dt.date = HASTA, registros: int = REG
 
 Con la misma semilla sale el mismo archivo, byte por byte; una prueba lo comprueba (sección 9).
 
-Además, [`ensuciar`](../src/generar_datos.py#L258) inyecta a propósito los defectos de una captura real, en las proporciones de `SUCIEDAD`: duplicados, mayúsculas y espacios, fechas `dd/mm/aaaa`, horas como `"25:00"` o `"s/d"`, coordenadas invertidas o en cero, y retrasos de `-15` o `999`.
+Además, [`ensuciar`](../src/generar_datos.py#L258) inyecta a propósito los defectos de una captura real, en las proporciones de `SUCIEDAD`. Cada uno tiene una regla en silver (sección 4) que lo atiende:
+
+| Defecto inyectado | Qué hace silver |
+|---|---|
+| El mismo incidente repetido, a veces con otra fuente | Lo descarta como duplicado; la fuente no forma parte de la comparación |
+| Mayúsculas, espacios, acentos o alias de municipio (`GDL`) | Lo lleva al valor del catálogo |
+| Fecha como `dd/mm/aaaa` | La lee con el segundo formato admitido |
+| Hora vacía, `"s/d"` o `"25:00"` | Descarta el reporte |
+| Coordenadas vacías, en cero o invertidas | Descarta el reporte por caer fuera del área |
+| Retraso vacío, `-15` o `999` | Usa la mediana de su tipo de incidente |
+| Fuente vacía | La marca como `Sin dato` |
+
+Por ejemplo, así se inyectan los retrasos:
 
 ```python
     for i in cuantas("retraso"):
@@ -194,9 +207,9 @@ Además, [`ensuciar`](../src/generar_datos.py#L258) inyecta a propósito los def
 
 Sin estos defectos, la capa silver no tendría nada que demostrar.
 
-**Preguntas de repaso**
-1. ¿Por qué se usa una instancia `random.Random(semilla)` en lugar de las funciones globales de `random`?
-2. Nombra tres defectos que inyecta `ensuciar` y la regla de silver que atrapa cada uno.
+**Decisiones y casos límite**
+
+- **El azar sale de una instancia propia, no del módulo `random`.** Las funciones globales (`random.choice`, `random.random`…) comparten un solo estado en todo el programa: cualquier otro código que las llamara movería la secuencia y el archivo saldría distinto. `random.Random(semilla)` tiene su estado aparte, y como `rng` se pasa de función en función, queda a la vista quién consume azar.
 
 ---
 
@@ -253,12 +266,13 @@ def reconstruir(con: sqlite3.Connection) -> int:
     silver, calidad = construir_fct_incidentes(leer(con, "SELECT * FROM bronze_incidentes"))
 ```
 
-> **Tema del curso: arquitectura medallón.** Bronze es la fuente de verdad inmutable (solo se agrega); silver, la versión confiable; gold, la lista para consumir. Como bronze nunca se corrige, cualquier error de limpieza se arregla cambiando la regla y reconstruyendo, sin perder el dato original.
+**Decisiones y casos límite**
 
-**Preguntas de repaso**
-1. ¿Por qué bronze guarda todo como `TEXT` y no como números y fechas?
-2. ¿Qué pasaría al reiniciar los contenedores si `ingestar_archivo` no hiciera la primera consulta?
-3. ¿Qué ventaja y qué costo tiene reconstruir silver y gold completos en cada registro?
+- **Bronze no usa números ni fechas.** Convertir al ingresar obligaría a rechazar o alterar `"s/d"`, `"25:00"` o `05/09/2026` antes de guardarlos. Como `TEXT`, queda exactamente lo que llegó, y silver decide qué se puede recuperar.
+- **Sin la comprobación de `ingestar_archivo`, cada arranque duplicaría el CSV.** Silver descartaría las copias como duplicados, así que los incidentes válidos no cambiarían; pero bronze crecería en cada `up`, y la página mostraría cada vez más reportes recibidos y descartados que nunca existieron.
+- **Reconstruir todo cambia rapidez por simplicidad.** La ventaja es que silver y gold siempre corresponden a bronze y a las reglas vigentes, sin código aparte para actualizar. El costo es que registrar un solo incidente reprocesa todo el historial mientras se tiene el permiso de escritura (sección 6). Con unos miles de filas es aceptable; el trabajo crece con cada reporte, y con muchos más convendría actualizar solo lo afectado.
+
+> **Tema del curso: arquitectura medallón.** Bronze es la fuente de verdad inmutable (solo se agrega); silver, la versión confiable; gold, la lista para consumir. Como bronze nunca se corrige, cualquier error de limpieza se arregla cambiando la regla y reconstruyendo, sin perder el dato original.
 
 ---
 
@@ -290,7 +304,9 @@ def normalizar_categoria(serie: pd.Series, campo: str) -> pd.Series:
     otra = pd.to_datetime(texto_fecha, format="%d/%m/%Y", errors="coerce")
 ```
 
-**Descartar y contar.** Cada regla anota cuántos registros afectó, y cada reporte cuenta solo en la primera regla que incumple. Ese conteo es la tabla `silver_calidad`, que la página muestra.
+Sin `errors="coerce"`, un solo valor ilegible lanzaría `ValueError`, la transacción se revertiría y el pipeline entero fallaría por una fila. La hora tiene además dos filtros previos: una expresión regular extrae `HH:MM`, así que `"s/d"` queda vacío por no coincidir; `"25:00"` sí coincide, y lo elimina `hora.where(hora <= 23)`.
+
+**Descartar y contar.** Cada regla anota cuántos registros afectó, y cada reporte cuenta solo en la primera regla que incumple: la máscara `validos` se anota como `validos & malos` y enseguida excluye esas filas (`validos &= ~malos`), de modo que las reglas siguientes ya no las cuentan. Ese conteo es la tabla `silver_calidad`, que la página muestra.
 
 ```python
     for regla, malos in (
@@ -321,12 +337,11 @@ Todo es **vectorizado**: `validos` es una serie de booleanos y `&`, `|`, `~` ope
 
 **Dimensiones.** [`construir_dim_tiempo`](../src/clean.py#L187) y [`construir_dim_zona`](../src/clean.py#L197) crean tablas de apoyo (calendario completo y municipios con su población), al estilo de un modelo estrella.
 
-> **Tema del curso: calidad de datos.** Silver no confía en la entrada: valida contra catálogos, convierte tipos de forma tolerante, elimina duplicados e imputa con un criterio explícito. Y deja evidencia de lo que hizo: un dato descartado sin contarlo es un dato perdido sin explicación.
+**Decisiones y casos límite**
 
-**Preguntas de repaso**
-1. ¿Qué hace `errors="coerce"` y qué pasaría sin él al encontrar `"s/d"` en la hora?
-2. ¿Por qué el retraso imposible se imputa con la mediana del tipo y no con la mediana general?
-3. ¿Cómo se garantiza que un reporte no se cuente en dos reglas de descarte?
+- **La mediana se calcula por tipo, no sobre todos los reportes.** El retraso depende mucho del tipo de incidente: una manifestación suele detener el tránsito mucho más que una señalética errónea. Una mediana general alargaría los reportes de los tipos leves, acortaría los de los graves y acercaría entre sí los promedios que el dashboard compara.
+
+> **Tema del curso: calidad de datos.** Silver no confía en la entrada: valida contra catálogos, convierte tipos de forma tolerante, elimina duplicados e imputa con un criterio explícito. Y deja evidencia de lo que hizo: un dato descartado sin contarlo es un dato perdido sin explicación.
 
 ---
 
@@ -352,7 +367,7 @@ TABLAS = {
     "gold_tipo": por_tipo,
 ```
 
-Agregar una tabla nueva es escribir la función y añadir una línea aquí ([src/gold.py:193](../src/gold.py#L193)).
+Para calcular una tabla nueva basta escribir la función y añadir una línea aquí ([src/gold.py:193](../src/gold.py#L193)); para mostrarla hay más pasos, descritos al final de esta sección.
 
 **Agregaciones con nombre.** El patrón más repetido es `groupby` + `agg`:
 
@@ -361,7 +376,7 @@ def por_tipo(df: pd.DataFrame) -> pd.DataFrame:
     g = df.groupby("tipo_incidente")["retraso_min"].agg(incidentes="count", retraso_prom="mean", minutos="sum")
 ```
 
-**El índice de criticidad** ([`por_zona`](../src/gold.py#L101)) combina retraso y volumen. Como están en unidades distintas (minutos y reportes), cada uno se **reescala** entre 0 (el menor municipio) y 1 (el mayor) antes de ponderarlo:
+**El índice de criticidad** ([`por_zona`](../src/gold.py#L101)) combina retraso y volumen. Están en unidades y magnitudes distintas (decenas de minutos frente a cientos de reportes): sumados directamente, el volumen decidiría casi todo el resultado y los pesos no significarían nada. Por eso cada uno se **reescala** entre 0 (el menor municipio) y 1 (el mayor) antes de ponderarlo:
 
 ```python
 def reescalar(serie: pd.Series) -> pd.Series:
@@ -369,6 +384,8 @@ def reescalar(serie: pd.Series) -> pd.Series:
     amplitud = serie.max() - serie.min()
     return (serie - serie.min()) / amplitud if amplitud else serie * 0.0
 ```
+
+El caso `else` cubre que todos los municipios tengan el mismo valor (o que solo haya uno): la amplitud es 0 y dividir daría `0/0`, es decir `NaN`, que se propagaría al índice. Si nadie se distingue en ese componente, aporta 0 a todos.
 
 ```python
     g["aporte_retraso"] = PESO_RETRASO * reescalar(g["retraso_prom"])
@@ -380,12 +397,15 @@ def reescalar(serie: pd.Series) -> pd.Series:
 
 **Cruces críticos** ([`nodos_criticos`](../src/gold.py#L174)): fallas de semáforo cuyo retraso alcanza el percentil 90, agrupadas por cruce, con al menos `MIN_EVENTOS_NODO` eventos.
 
-> **Tema del curso: capa gold y separación de responsabilidades.** Los cálculos pesados ocurren una vez, al escribir, y no en cada consulta. La API solo hace `SELECT`, y la página solo dibuja. Las constantes de este archivo son la única fuente de verdad: la API las envía en `parametros` y el navegador no define umbrales propios.
+**Cómo agregar una tabla al dashboard.** Por ejemplo, `gold_fuente`, con los reportes de cada fuente:
 
-**Preguntas de repaso**
-1. ¿Por qué no se suman directamente minutos y número de reportes en el índice?
-2. ¿Qué devuelve `reescalar` si todos los municipios tienen el mismo valor? ¿Por qué hace falta ese caso?
-3. ¿Qué pasos habría que dar para agregar una tabla `gold_fuente` al dashboard?
+1. En [src/gold.py](../src/gold.py#L193), escribir `por_fuente(df)`, que recibe silver y devuelve un DataFrame, y registrarla en `TABLAS` como `"gold_fuente": por_fuente`. El pipeline y la API ya la crean y la recalculan.
+2. En [`dashboard`](../app/main.py#L101), añadir la consulta al diccionario: `"fuentes": consultar(con, "SELECT * FROM gold_fuente")`, dentro de la misma transacción.
+3. En [index.html](../app/static/index.html), poner un elemento vacío con su `id`.
+4. En [dashboard.js](../app/static/dashboard.js), escribir la función que lo llena con `d.fuentes` y llamarla desde `pintarSeguimiento`. Los nombres salen de los datos (con `t()` para etiquetas y texto seguro), nunca escritos a mano.
+5. Añadir una prueba en [tests/test_pipeline.py](../tests/test_pipeline.py) y reconstruir con `docker compose up --build`.
+
+> **Tema del curso: capa gold y separación de responsabilidades.** Los cálculos pesados ocurren una vez, al escribir, y no en cada consulta. La API solo hace `SELECT`, y la página solo dibuja. Las constantes de este archivo son la única fuente de verdad: la API las envía en `parametros` y el navegador no define umbrales propios.
 
 ---
 
@@ -425,6 +445,8 @@ def transaccion(con: sqlite3.Connection):
 ```
 
 [`transaccion`](../src/db.py#L23) es un **administrador de contexto**: se usa con `with`, y garantiza que el bloque termine en `COMMIT` si todo salió bien o en `ROLLBACK` si hubo cualquier excepción. Al registrar un incidente se inserta en bronze y se recrean 14 tablas; si algo falla a la mitad, la base queda exactamente como estaba.
+
+Se atrapa `BaseException` y no solo `Exception` para revertir también ante interrupciones como `KeyboardInterrupt`. El `raise` posterior vuelve a lanzar el error original: la función no lo oculta, solo limpia antes de dejarlo pasar. Gracias a eso, el `422` que la API lanza dentro del bloque llega al cliente, y no se intenta un `COMMIT` después del `ROLLBACK`.
 
 Por la misma razón, [`reemplazar_tabla`](../src/db.py#L43) no usa `DataFrame.to_sql`: esa función confirma por su cuenta y rompería la transacción.
 
@@ -466,13 +488,13 @@ Cada una espera a la otra: es un **interbloqueo** (*deadlock*). SQLite lo detect
 
 ### 6.5 ¿Quién atiende las peticiones en paralelo?
 
-Las rutas de [app/main.py](../app/main.py#L100) están escritas con `def`, no con `async def`. FastAPI ejecuta las funciones `def` en un **grupo de hilos** (*thread pool*), así que varias peticiones se atienden a la vez sin bloquear el servidor mientras una espera a SQLite. Es la opción adecuada porque `sqlite3` es una biblioteca bloqueante: con `async def`, una consulta lenta detendría el bucle de eventos y con él todas las demás peticiones.
+Las rutas de [app/main.py](../app/main.py#L100) están escritas con `def`, no con `async def`. FastAPI ejecuta las funciones `def` en un **grupo de hilos** (*thread pool*), así que varias peticiones se atienden a la vez sin bloquear el servidor mientras una espera a SQLite. Es la opción adecuada porque `sqlite3` es una biblioteca bloqueante: con `async def`, una consulta lenta detendría el bucle de eventos y con él todas las demás peticiones. Lo mismo pasaría con la espera del candado: un registro que aguardara su turno podría congelar el servidor entero hasta 10 segundos.
 
 La coordinación entre esos hilos no la hace Python con `threading.Lock`, sino la propia base: conexión propia por petición, `BEGIN IMMEDIATE` para escribir y `timeout` para esperar turno.
 
 ### 6.6 Concurrencia en el navegador
 
-El navegador también tiene su problema de carrera. Si una consulta lenta termina **después** de una más reciente, pintaría datos viejos encima de los nuevos. [`refrescar`](../app/static/dashboard.js#L595) numera cada consulta y descarta las respuestas que ya no son la última:
+El navegador también tiene su problema de carrera. Puede haber dos consultas en camino, por ejemplo la periódica y la que se fuerza al guardar un incidente. Si la más antigua termina **después**, pintaría datos viejos, sin el incidente recién guardado, encima de los nuevos. [`refrescar`](../app/static/dashboard.js#L595) numera cada consulta y descarta las respuestas que ya no son la última:
 
 ```javascript
 async function refrescar() {
@@ -485,12 +507,6 @@ async function refrescar() {
 Y [`ciclo`](../app/static/dashboard.js#L622) cancela el temporizador pendiente con `clearTimeout` antes de programar el siguiente, para que guardar un incidente (que fuerza una consulta) no deje dos ciclos corriendo en paralelo.
 
 > **Tema del curso: concurrencia, secciones críticas y transacciones.** Leer el último id y escribir el siguiente es una sección crítica: si dos actores la ejecutan intercalados, el resultado es incorrecto. Las herramientas son las del curso, aplicadas a una base de datos: un candado exclusivo (`BEGIN IMMEDIATE`), espera con límite (`timeout`), atomicidad (todo o nada) y aislamiento (una lectura ve un solo momento). Adquirir el candado antes de leer, y no a la mitad, es lo que evita el interbloqueo.
-
-**Preguntas de repaso**
-1. Describe la condición de carrera que ocurriría si dos registros usaran `BEGIN` diferido.
-2. ¿Por qué `transaccion` atrapa `BaseException` y vuelve a lanzar la excepción después del `ROLLBACK`?
-3. ¿Por qué las rutas son `def` y no `async def`? ¿Qué pasaría con `async def` y `sqlite3`?
-4. ¿Qué problema resuelve el contador `ultimaPeticion` en `dashboard.js`?
 
 ---
 
@@ -524,7 +540,9 @@ class IncidenteNuevo(BaseModel):
     longitud: float = Field(ge=BBOX_LNG[0], le=BBOX_LNG[1])
 ```
 
-Los límites (`RETRASO_MAX`, `BBOX_LAT`…) se importan de `src/clean.py`: la API y la limpieza usan las mismas reglas. Los catálogos se validan dentro de la transacción ([app/main.py:165](../app/main.py#L165)), porque se leen de la base.
+Los límites (`RETRASO_MAX`, `BBOX_LAT`…) se importan de `src/clean.py`: la API y la limpieza usan las mismas reglas. Así, una hora `"25:00"` no cumple el `pattern` y se rechaza con `422` antes de abrir la base.
+
+`zona`, `tipo_incidente`, `clima`, `estado` y `fuente` son `str` en el modelo y se comprueban después, ya dentro de la transacción ([app/main.py:165](../app/main.py#L165)), con [`leer_catalogos`](../app/main.py#L56). Es la misma función que alimenta las listas del formulario, de modo que lo que se ofrece y lo que se acepta no pueden diferir. Los valores admitidos vienen de la constante `CATALOGOS` de `src/clean.py`; de la base solo se leen los cruces ya registrados, que son sugerencias y no restringen la captura.
 
 ### 7.2 Rutas
 
@@ -549,16 +567,11 @@ def parametros(tipos: list[str]) -> dict:
         "peso_volumen": gold.PESO_VOLUMEN,
 ```
 
-([app/main.py:63](../app/main.py#L63)) Si mañana la hora pico cambia, se edita una constante en `gold.py` y la tarjeta, el titular, la gráfica y la acción propuesta cambian juntas.
+([app/main.py:63](../app/main.py#L63)) Si mañana la hora pico cambia, se edita una constante en `gold.py` y la tarjeta, el titular, la gráfica y la acción propuesta cambian juntas. Escritas también en JavaScript, habría dos copias de cada regla, y olvidar una haría que la página explicara un cálculo distinto del que hizo el servidor.
 
 FastAPI genera además la documentación interactiva en `/docs` a partir de los modelos y las rutas.
 
 > **Tema del curso: APIs REST.** Cada recurso tiene su ruta; `GET` lee sin efectos y `POST` crea. Los códigos de estado comunican el resultado: `201` creado, `422` datos inválidos. Validar en la frontera (Pydantic) mantiene el resto del código libre de comprobaciones defensivas.
-
-**Preguntas de repaso**
-1. Si envías `"hora": "25:00"`, ¿en qué punto se rechaza y qué código responde?
-2. ¿Por qué la validación de `zona` no está en el modelo Pydantic sino dentro de la transacción?
-3. ¿Qué ventaja tiene enviar `parametros` en la respuesta en lugar de escribirlos en JavaScript?
 
 ---
 
@@ -585,7 +598,7 @@ async function api(ruta, opciones) {
   if (!r.ok) {
 ```
 
-[`refrescar`](../app/static/dashboard.js#L595) pide `/api/dashboard` y solo vuelve a dibujar si la respuesta cambió. Compara el JSON completo con la *huella* anterior; así el mapa no se mueve ni se cierran ventanas emergentes cada 30 segundos.
+[`refrescar`](../app/static/dashboard.js#L595) pide `/api/dashboard` y solo vuelve a dibujar si la respuesta cambió. Compara el JSON completo con la *huella* anterior. Si repintara siempre, cada 30 segundos se destruirían y crearían de nuevo las gráficas y las capas de los mapas: habría parpadeo y se cerraría la ventana emergente que alguien estuviera leyendo.
 
 ```javascript
   const nueva = JSON.stringify(datos);
@@ -594,13 +607,19 @@ async function api(ruta, opciones) {
     pintarSeguimiento(datos);
 ```
 
-[`ciclo`](../app/static/dashboard.js#L622) repite la consulta cada `P.refresco_seg` segundos (valor que llega de la API, que a su vez lo lee de `REFRESCO_SEG` en Compose). Si la API no responde, conserva lo último y muestra un aviso.
+[`ciclo`](../app/static/dashboard.js#L622) repite la consulta cada `P.refresco_seg` segundos. Si la API no responde, conserva lo último y muestra un aviso. El número recorre este camino:
+
+1. `docker-compose.yml` define la variable `REFRESCO_SEG: 30` en el servicio `web`.
+2. [app/main.py:33](../app/main.py#L33) la lee con `os.getenv` (30 si no existe) y la convierte a entero.
+3. `parametros` la envía como `refresco_seg` en `/api/dashboard`.
+4. El navegador guarda `P = datos.parametros`.
+5. `ciclo` la multiplica por 1000 para `setTimeout`. Si aún no ha llegado ninguna respuesta, usa `REINTENTO_SEG`, de 10 segundos.
 
 ```javascript
   temporizador = setTimeout(ciclo, (P.refresco_seg ?? REINTENTO_SEG) * 1000);
 ```
 
-**Seguridad básica:** todo texto que viene de la base pasa por [`esc`](../app/static/dashboard.js#L8) antes de insertarse en el HTML, para que un cruce escrito como `<script>` se muestre como texto y no se ejecute.
+**Seguridad básica:** el texto que viene de la base pasa por [`esc`](../app/static/dashboard.js#L8) antes de insertarse con `innerHTML`. El campo `cruce` es libre: sin escapar, alguien podría registrar `<img src=x onerror="...">` como cruce, y ese código se ejecutaría en el navegador de todos los que abrieran la página (un ataque XSS almacenado). `esc` convierte `<`, `>`, `&` y las comillas en entidades, así que se ve como texto.
 
 ### 8.3 El formulario
 
@@ -614,16 +633,11 @@ Un clic en el mapa de Leaflet llena latitud y longitud.
 
 > **Tema del curso: cliente y servidor.** El servidor entrega datos (JSON) y el cliente decide cómo mostrarlos. La comunicación es asíncrona (`async`/`await` con `fetch`): mientras espera la respuesta, la página sigue respondiendo. El sondeo periódico (*polling*) es la forma más simple de mantener la vista al día.
 
-**Preguntas de repaso**
-1. ¿Qué pasaría con el mapa si `refrescar` repintara en cada consulta aunque nada hubiera cambiado?
-2. ¿De dónde sale, paso a paso, el número de segundos entre consultas?
-3. ¿Por qué se escapa el texto con `esc` antes de usar `innerHTML`?
-
 ---
 
 ## 9. Pruebas
 
-[tests/test_pipeline.py](../tests/test_pipeline.py#L1) usa `unittest` de la biblioteca estándar. Cada prueba crea una base en una carpeta temporal, así que no toca la del volumen.
+[tests/test_pipeline.py](../tests/test_pipeline.py#L1) usa `unittest` de la biblioteca estándar. Las pruebas que necesitan una base la crean en una carpeta temporal. Así no alteran los incidentes capturados en el volumen y siempre parten del mismo estado, el CSV inicial: el resultado no depende de lo que alguien haya registrado antes.
 
 ```python
 class PipelineTest(unittest.TestCase):
@@ -639,7 +653,7 @@ class PipelineTest(unittest.TestCase):
 
 | Qué protegen | Pruebas |
 |---|---|
-| Reproducibilidad | `test_el_archivo_versionado_se_puede_regenerar` |
+| Datos | `test_el_archivo_versionado_se_puede_regenerar`, `test_periodo_de_tres_meses`, `test_la_lluvia_sigue_la_temporada` |
 | Medallón y calidad | `test_cada_reporte_queda_valido_o_descartado`, `test_silver_queda_limpia`, `test_retraso_fuera_de_rango_no_crea_extremos` |
 | Reglas de gold | índice, aportes, señal, hora pico, grupos, semanas, racha, cruces críticos, límites municipales |
 | Idempotencia y persistencia | `test_repetir_no_duplica_ni_borra_registros_web` |
@@ -660,9 +674,9 @@ Se ejecutan dentro del contenedor, con las mismas versiones que producción:
 docker compose run --rm pipeline python -m unittest
 ```
 
-**Preguntas de repaso**
-1. ¿Por qué cada prueba usa una base temporal y no la del volumen?
-2. ¿Qué cambio de código haría fallar `test_frontend_sin_valores_de_la_base`?
+**Decisiones y casos límite**
+
+- **La regla de diseño se vigila de forma literal.** `test_frontend_sin_valores_de_la_base` falla si `index.html` o `dashboard.js` contienen como palabra un municipio, tipo de incidente, severidad, clima o fuente presente en la base, o su etiqueta con acentos. Basta escribir uno en un título, una condición (`if (zona === '...')`) o incluso un comentario. La solución es tomar el valor de la respuesta de la API.
 
 ---
 

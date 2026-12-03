@@ -237,7 +237,7 @@ uvicorn app.main:app --reload
 
 ## Autoría y licencia
 
-Miguel Antonio Ruiz Vidaurri (Marv), proyecto final de Programación 4, diciembre de 2026. El documento de entrega está en [docs/proyecto.md](docs/proyecto.md).
+Miguel Antonio Ruiz Vidaurri, proyecto final de Programación 4, diciembre de 2026. El documento de entrega está en [docs/proyecto.md](docs/proyecto.md).
 
 El código se distribuye bajo la [licencia MIT](LICENSE). La licencia no cubre los datos de terceros:
 
